@@ -1,186 +1,83 @@
-#import streamlit as st
-#import pandas as pd
-#import sqlalchemy
-#import ollama
-#
-## -------------------------------
-## LLM FUNCTION (LOCAL - OLLAMA)
-## -------------------------------
-#
-#def generate_sql(schema, question):
-#    prompt = f"""
-#    You are an expert SQL generator.
-#
-#    Database Schema:
-#    {schema}
-#
-#    Convert the question into SQL.
-#    Only return SQL query. Do NOT use ``` or explanations.
-#
-#    Question: {question}
-#    """
-#
-#    response = ollama.chat(
-#        model="phi3",
-#        messages=[{"role": "user", "content": prompt}]
-#    )
-#
-#    sql = response['message']['content']
-#
-#    # 🔥 CLEANING LOGIC
-#    sql = sql.replace("```sql", "").replace("```", "").strip()
-#
-#    if ";" in sql:
-#        sql = sql.split(";")[0] + ";"
-#
-#    return sql
-#
-## -------------------------------
-## STREAMLIT UI
-## -------------------------------
-#st.set_page_config(page_title="Text to SQL AI", layout="wide")
-#
-#st.title("🧠 Text to SQL AI (Local LLM)")
-#
-## -------------------------------
-## DB CONNECTION OPTIONS
-## -------------------------------
-#db_type = st.selectbox("Select Database", ["SQLite", "MySQL", "PostgreSQL"])
-#
-#connection_string = ""
-#
-#if db_type == "SQLite":
-#    connection_string = "sqlite:///students.db"
-#
-#elif db_type == "MySQL":
-#    user = st.text_input("User")
-#    password = st.text_input("Password", type="password")
-#    host = st.text_input("Host", value="localhost")
-#    db = st.text_input("Database")
-#
-#    connection_string = f"mysql+pymysql://{user}:{password}@{host}/{db}"
-#
-#elif db_type == "PostgreSQL":
-#    user = st.text_input("User")
-#    password = st.text_input("Password", type="password")
-#    host = st.text_input("Host", value="localhost")
-#    db = st.text_input("Database")
-#
-#    connection_string = f"postgresql://{user}:{password}@{host}/{db}"
-#
-#
-## -------------------------------
-## CONNECT BUTTON
-## -------------------------------
-#if st.button("Connect to Database"):
-#    try:
-#        engine = sqlalchemy.create_engine(connection_string)
-#
-#        # Get schema
-#        inspector = sqlalchemy.inspect(engine)
-#        tables = inspector.get_table_names()
-#
-#        schema = ""
-#
-#        for table in tables:
-#            columns = inspector.get_columns(table)
-#            schema += f"Table {table}: "
-#            schema += ", ".join([col['name'] for col in columns])
-#            schema += "\n"
-#
-#        st.success("Connected successfully!")
-#        st.session_state.engine = engine
-#        st.session_state.schema = schema
-#
-#    except Exception as e:
-#        st.error(str(e))
-#
-#
-## -------------------------------
-## QUERY INPUT
-## -------------------------------
-#if "engine" in st.session_state:
-#
-#    question = st.text_input("Ask your question")
-#
-#    if question:
-#        schema = st.session_state.schema
-#
-#        sql = generate_sql(schema, question)
-#
-#        st.subheader("Generated SQL")
-#        st.code(sql)
-#
-#        try:
-#            df = pd.read_sql(sql, st.session_state.engine)
-#
-#            st.subheader("Result")
-#            st.dataframe(df)
-#
-#        except Exception as e:
-#            st.error(f"SQL Error: {e}")
-#
-
-
-
-
-
 import streamlit as st
 import pandas as pd
 import sqlalchemy
 import ollama
-
+import sqlite3
+import chardet
 # -------------------------------
 # PAGE CONFIG
 # -------------------------------
 st.set_page_config(page_title="Text to SQL AI", layout="wide")
 
 # -------------------------------
-# SESSION STATE
+# UI STYLE
+# -------------------------------
+st.markdown("""
+<style>
+.stApp {
+    background: linear-gradient(to right, #0f2027, #203a43, #2c5364);
+    color: white;
+}
+
+h1 {
+    text-align: center;
+    color: #00ffd5;
+    font-size: 3rem;
+}
+
+[data-testid="stChatMessage"] {
+    background-color: rgba(255,255,255,0.05);
+    border-radius: 12px;
+    padding: 10px;
+}
+
+section[data-testid="stSidebar"] {
+    background-color: #111;
+}
+
+.stButton button {
+    background-color: #00ffd5;
+    color: black;
+    border-radius: 8px;
+    font-weight: bold;
+}
+
+code {
+    color: #00ffd5 !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# -------------------------------
+# HEADER
+# -------------------------------
+st.markdown("""
+<h1>🧠 Text-to-SQL AI</h1>
+<p style='text-align:center;color:gray;'>Ask anything → SQL → Results</p>
+""", unsafe_allow_html=True)
+
+# -------------------------------
+# HISTORY
 # -------------------------------
 if "history" not in st.session_state:
     st.session_state.history = []
 
 # -------------------------------
-# LLM FUNCTION
+# SQL GENERATOR
 # -------------------------------
-#def generate_sql(schema, question):
-#    prompt = f"""
-#    You are an expert SQL generator.
-#
-#    Database Schema:
-#    {schema}
-#
-#    Convert the question into SQL.
-#    Only return SQL query.
-#
-#    Question: {question}
-#    """
-#
-#    response = ollama.chat(
-#        model="phi3",
-#        messages=[{"role": "user", "content": prompt}]
-#    )
-#
-#    sql = response['message']['content']
-#
-#    if ";" in sql:
-#        sql = sql.split(";")[0] + ";"
-#
-#    return sql
-
 def generate_sql(schema, question):
     prompt = f"""
-    You are an expert SQL generator.
+You are an SQL expert.
 
-    Database Schema:
-    {schema}
+Schema:
+{schema}
 
-    Convert the question into SQL.
-    Only return SQL query. Do NOT use ``` or explanations.
+Return ONLY SQL query.
+No explanation, no ```.
 
-    Question: {question}
-    """
+Question:
+{question}
+"""
 
     response = ollama.chat(
         model="phi3",
@@ -188,31 +85,24 @@ def generate_sql(schema, question):
     )
 
     sql = response['message']['content']
-
-    # 🔥 CLEANING LOGIC
     sql = sql.replace("```sql", "").replace("```", "").strip()
 
     if ";" in sql:
         sql = sql.split(";")[0] + ";"
 
     return sql
-# -------------------------------
-# SIDEBAR (HISTORY)
-# -------------------------------
-st.sidebar.title("🕘 Query History")
-
-for item in st.session_state.history[::-1]:
-    st.sidebar.write("**Q:**", item["question"])
-    st.sidebar.code(item["sql"])
-
 
 # -------------------------------
-# TITLE
+# SIDEBAR HISTORY
 # -------------------------------
-st.title("🧠 Text to SQL AI (ChatGPT Style)")
+st.sidebar.markdown("## 🕘 History")
+
+for h in reversed(st.session_state.history):
+    st.sidebar.write("Q:", h["q"])
+    st.sidebar.code(h["sql"])
 
 # -------------------------------
-# DATABASE CONNECTION
+# DB SELECTION
 # -------------------------------
 db_type = st.selectbox("Select Database", ["SQLite", "MySQL", "PostgreSQL"])
 
@@ -224,49 +114,73 @@ if db_type == "SQLite":
 elif db_type == "MySQL":
     user = st.text_input("User")
     password = st.text_input("Password", type="password")
-    host = st.text_input("Host", value="localhost")
+    host = st.text_input("Host", "localhost")
     db = st.text_input("Database")
-
     connection_string = f"mysql+pymysql://{user}:{password}@{host}/{db}"
 
 elif db_type == "PostgreSQL":
     user = st.text_input("User")
     password = st.text_input("Password", type="password")
-    host = st.text_input("Host", value="localhost")
+    host = st.text_input("Host", "localhost")
     db = st.text_input("Database")
-
     connection_string = f"postgresql://{user}:{password}@{host}/{db}"
 
+# -------------------------------
+# CSV UPLOAD FEATURE
+# -------------------------------
+st.markdown("## 📁 Upload CSV")
 
-# -------------------------------
-# CONNECT BUTTON
-# -------------------------------
-if st.button("Connect to Database"):
-    try:
+uploaded_file = st.file_uploader("Upload CSV", type=["csv"])
+
+if uploaded_file is not None:
+#    df_csv = pd.read_csv(uploaded_file)
+
+    raw_data = uploaded_file.read()
+    result = chardet.detect(raw_data)
+    encoding = result["encoding"]
+
+    uploaded_file.seek(0)
+
+    df_csv = pd.read_csv(uploaded_file, encoding=encoding)
+    st.success("CSV Loaded 🚀")
+    st.dataframe(df_csv)
+
+    table_name = st.text_input("Table name", "uploaded_data")
+
+    if st.button("Upload to Database"):
         engine = sqlalchemy.create_engine(connection_string)
 
-        inspector = sqlalchemy.inspect(engine)
-        tables = inspector.get_table_names()
+        df_csv.to_sql(table_name, engine, if_exists="replace", index=False)
 
-        schema = ""
-
-        for table in tables:
-            columns = inspector.get_columns(table)
-            schema += f"Table {table}: "
-            schema += ", ".join([col['name'] for col in columns])
-            schema += "\n"
-
-        st.success("Connected successfully!")
+        st.success(f"Uploaded to {db_type} table: {table_name}")
 
         st.session_state.engine = engine
-        st.session_state.schema = schema
-
-    except Exception as e:
-        st.error(str(e))
-
+        st.session_state.schema = f"Table: {table_name}\nColumns: {', '.join(df_csv.columns)}"
 
 # -------------------------------
-# CHAT UI
+# CONNECT DB
+# -------------------------------
+if st.button("Connect Database"):
+    engine = sqlalchemy.create_engine(connection_string)
+    inspector = sqlalchemy.inspect(engine)
+    tables = inspector.get_table_names()
+
+    schema = ""
+
+    for t in tables:
+        schema += f"\nTable: {t}\n"
+        cols = inspector.get_columns(t)
+
+        for c in cols:
+            schema += f"- {c['name']} ({c['type']})\n"
+
+    st.session_state.engine = engine
+    st.session_state.schema = schema
+
+    st.success("Connected 🚀")
+
+# -------------------------------
+# CHAT INPUT
 # -------------------------------
 if "engine" in st.session_state:
 
@@ -276,30 +190,39 @@ if "engine" in st.session_state:
 
         st.chat_message("user").write(question)
 
-        schema = st.session_state.schema
-        sql = generate_sql(schema, question)
+        with st.spinner("Generating SQL..."):
+            sql = generate_sql(st.session_state.schema, question)
 
-        st.chat_message("assistant").write("Generated SQL:")
-        st.code(sql)
+        st.chat_message("assistant").write("SQL Query")
+        st.code(sql, language="sql")
 
         try:
             df = pd.read_sql(sql, st.session_state.engine)
 
-            st.chat_message("assistant").write("Result:")
-            st.dataframe(df)
+            st.chat_message("assistant").write("Result")
+            st.dataframe(df, use_container_width=True)
 
-            # -------------------------------
-            # 📊 CHART (AUTO)
-            # -------------------------------
-            if "marks" in df.columns:
-                st.chat_message("assistant").write("📊 Marks Chart:")
-                st.bar_chart(df.set_index(df.columns[1]))
+            # CHART
+            if len(df.columns) >= 2:
+                nums = df.select_dtypes(include=['int64','float64']).columns
+                if len(nums) > 0:
+                    st.bar_chart(df[nums[0]])
 
-            # Save history
+            # HISTORY
             st.session_state.history.append({
-                "question": question,
+                "q": question,
                 "sql": sql
             })
 
         except Exception as e:
             st.error(f"SQL Error: {e}")
+
+# -------------------------------
+# FOOTER
+# -------------------------------
+st.markdown("""
+<hr>
+<p style='text-align:center;color:gray;'>
+🚀 Final Year Project | Text-to-SQL AI | Built with Ollama
+</p>
+""", unsafe_allow_html=True)
